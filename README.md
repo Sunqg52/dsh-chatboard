@@ -16,15 +16,27 @@ DeepSeek Harness（DSH）的会话看板插件。从右侧栏的「会话看板�
 
 ### 方式一：通过 Git 地址安装（推荐，便于后续更新）
 
-在 DSH 的插件管理面板中选择「从 Git 地址安装」。**为了后续能直接更新，推荐用带 commit 锁定的地址**（本仓库为单包，无需 `path:`）：
+在 DSH 的插件管理面板中选择「从 Git 地址安装」，填入仓库地址：
 
 ```
-https://github.com/Sunqg52/dsh-chatboard#4acee0c46742d1afc73928fe1533fbd2febfbcb8
+https://github.com/Sunqg52/dsh-chatboard
 ```
 
 公开仓库无需任何凭据即可克隆。安装完成后即可在插件列表中启用。
 
-也可以安装不带 commit 的裸地址 `https://github.com/Sunqg52/dsh-chatboard`，但这样 DSH 无法对该插件执行「更新」，只能卸载后重新安装。
+**为了后续能直接用 DSH 的「更新」功能，推荐用带 commit 锁定的地址。**先获取最新提交哈希：
+
+```bash
+git ls-remote https://github.com/Sunqg52/dsh-chatboard.git HEAD
+```
+
+把输出的 40 位哈希拼到地址后（本仓库为单包，无需 `path:`）：
+
+```
+https://github.com/Sunqg52/dsh-chatboard#<上一步得到的40位哈希>
+```
+
+> 用裸地址（不带哈希）安装也能正常使用，但 DSH 不会把它标记为「可更新」，后续只能卸载重装。
 
 > 若这台机器访问 github.com 的 HTTPS 被网络环境阻断，可改用 SSH 地址 `git@github.com:Sunqg52/dsh-chatboard.git`（需先在本机 GitHub 账号添加 SSH 公钥），后面同样可追加 `#<40位提交哈希>`。
 
