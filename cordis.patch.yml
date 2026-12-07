@@ -1,0 +1,5 @@
+- insert:
+    - id: taskboard
+      name: '@local/dsh-taskboard'
+      config:
+        columnLimit: 5

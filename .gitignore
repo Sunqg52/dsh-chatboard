@@ -1,0 +1,4 @@
+_asar_read.py
+node_modules/
+.DS_Store
+*.log

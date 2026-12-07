@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Session taskboard",
+    "description": "Open the board from the sidebar \"Session board\" entry to organize current sessions into All / In progress / Needs reply / Unread tabs. Pin and drag to reorder, filter by workspace, and search. Bulk actions: mark read (Unread), stop (In progress), archive (All), with three-state select-all and undo. Drag a session row into the composer to quote it. The panel adapts to narrow widths.",
+    "detail": "docs/DETAIL.md"
+  }
+}
