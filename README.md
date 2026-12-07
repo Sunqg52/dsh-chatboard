@@ -16,19 +16,17 @@ DeepSeek Harness（DSH）的会话看板插件。从右侧栏的「会话看板�
 
 ### 方式一：通过 Git 地址安装（推荐，便于后续更新）
 
-在 DSH 的插件管理面板中选择「从 Git 地址安装」，填入：
+在 DSH 的插件管理面板中选择「从 Git 地址安装」。**为了后续能直接更新，推荐用带 commit 锁定的地址**（本仓库为单包，无需 `path:`）：
 
 ```
-https://github.com/Sunqg52/dsh-chatboard
+https://github.com/Sunqg52/dsh-chatboard#4acee0c46742d1afc73928fe1533fbd2febfbcb8
 ```
 
 公开仓库无需任何凭据即可克隆。安装完成后即可在插件列表中启用。
 
-若需锁定到某个版本，可在地址后追加 commit 与子目录（本仓库为单包，无需 `path`）：
+也可以安装不带 commit 的裸地址 `https://github.com/Sunqg52/dsh-chatboard`，但这样 DSH 无法对该插件执行「更新」，只能卸载后重新安装。
 
-```
-https://github.com/Sunqg52/dsh-chatboard#<40位提交哈希>
-```
+> 若这台机器访问 github.com 的 HTTPS 被网络环境阻断，可改用 SSH 地址 `git@github.com:Sunqg52/dsh-chatboard.git`（需先在本机 GitHub 账号添加 SSH 公钥），后面同样可追加 `#<40位提交哈希>`。
 
 ### 方式二：本地目录安装
 
@@ -36,7 +34,13 @@ https://github.com/Sunqg52/dsh-chatboard#<40位提交哈希>
 
 ## 更新
 
-DSH 会检测 Git 来源插件远端的新提交并提示更新；在插件管理面板中执行更新即可。若安装时使用了 commit 锁定的地址，手动修改地址中的 commit 哈希即可切换版本。
+DSH **不会自动检测** Git 仓库的新提交（Git 仓库不发布版本列表）。更新是手动的：
+
+1. 在本机执行 `git ls-remote https://github.com/Sunqg52/dsh-chatboard.git HEAD` 获取最新提交哈希；
+2. 若安装时使用了 commit 锁定地址，在插件管理面板对该插件执行「更新」，并在目标地址中填入新的 `https://github.com/Sunqg52/dsh-chatboard#<新的40位哈希>`；
+3. 更新完成后重启 DSH 以加载新的前端模块。
+
+> 前提：安装时必须用带完整 40 位 commit 的地址，插件才会被标记为「可更新」；裸地址安装的插件需先卸载，再用锁定地址重新安装。
 
 ## 开发
 
