@@ -888,11 +888,22 @@ window.__ModuleLoader__.load({
       const [states, setStates] = useState([])
       const [loading, setLoading] = useState(true)
       const [error, setError] = useState('')
-      const [workspace, setWorkspace] = useState('')
+      // Workspace filter is scoped per tab: picking a workspace in one tab must
+      // not filter the other tabs. Keyed by tab name; '' means "all workspaces".
+      const [workspaceByTab, setWorkspaceByTab] = useState({ all: '', progress: '', reply: '', unread: '', fav: '' })
       const [search, setSearch] = useState('')
       const searchRef = useRef(null)
       const activeTab = useStoreValue(activeTabStore)
       function setActiveTab(tab) { activeTabStore.set(tab) }
+      // Current tab's workspace filter, with a setter that writes only this tab.
+      const workspace = workspaceByTab[activeTab] || ''
+      function setWorkspace(v) {
+        setWorkspaceByTab(function (prev) {
+          var next = Object.assign({}, prev)
+          next[activeTab] = v
+          return next
+        })
+      }
       const [selected, setSelected] = useState(new Set())
       const [allStatusFilter, setAllStatusFilter] = useState('')
       const [allSort, setAllSort] = useState('time')
