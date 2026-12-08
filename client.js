@@ -1890,13 +1890,14 @@ window.__ModuleLoader__.load({
         var pb = isPinned(b) ? 0 : 1
         if (pa !== pb) return pa - pb
         // When the user explicitly chose "按时间排序", a stale drag rank must
-        // not silently override it — enforce the time order directly here so
-        // the choice actually takes effect regardless of any saved drag order.
-        if (activeTab === 'all' && allSort === 'time') {
-          return ((byId[b] && byId[b].updatedAt) || 0) - ((byId[a] && byId[a].updatedAt) || 0)
-        }
+        // not silently override it — but ONLY among normal (non-pinned) rows.
+        // Pinned rows keep their drag rank so time sorting never disturbs the
+        // user's pinned ordering.
         var ra = rank[a] === undefined ? 1000000 : rank[a]
         var rb = rank[b] === undefined ? 1000000 : rank[b]
+        if (activeTab === 'all' && allSort === 'time' && pa !== 0) {
+          return ((byId[b] && byId[b].updatedAt) || 0) - ((byId[a] && byId[a].updatedAt) || 0)
+        }
         if (ra !== rb) return ra - rb
         return 0
       })
