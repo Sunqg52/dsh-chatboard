@@ -2321,6 +2321,15 @@ window.__ModuleLoader__.load({
                 if (targetSession !== undefined && mounted !== undefined && mounted !== targetSession) return
                 var sessionId = targetSession !== undefined ? targetSession : mounted
                 if (sessionId === undefined) {
+                  // No session surface is mounted. Clicking the left-sidebar
+                  // entry selects our null-rendering bridge panel, which makes
+                  // the host report no on-screen session — without this handoff
+                  // the main area stays blank forever. Send the main area back
+                  // to the conversation so a session surface (and its sidebar
+                  // store) can mount, then retry.
+                  if (layout && typeof layout.selectPanel === 'function') {
+                    try { layout.selectPanel(null) } catch (_) {}
+                  }
                   if (++tries < 20) setTimeout(attempt, 100)
                   return
                 }
