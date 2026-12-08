@@ -895,7 +895,7 @@ window.__ModuleLoader__.load({
       function setActiveTab(tab) { activeTabStore.set(tab) }
       const [selected, setSelected] = useState(new Set())
       const [allStatusFilter, setAllStatusFilter] = useState('')
-      const [allSort, setAllSort] = useState('status')
+      const [allSort, setAllSort] = useState('time')
       const [toast, setToast] = useState(null)
       const undoRef = useRef(null)
       const [wsTick, setWsTick] = useState(0)
