@@ -2313,31 +2313,42 @@ window.__ModuleLoader__.load({
                 } catch (_) { return true }
               }
               function attempt() {
-                // Never act on a surface that is no longer on screen: a late
-                // attempt could land on the previous session's column.
-                if (targetSession !== undefined && mountedSession() !== targetSession) return
-                var sessionId = targetSession !== undefined ? targetSession : mountedSession()
+                var mounted = mountedSession()
+                // Only bail when the screen has definitively moved to a
+                // *different* settled session. While a brand-new session's
+                // store is still being minted, mounted can briefly be
+                // undefined — keep retrying instead of giving up.
+                if (targetSession !== undefined && mounted !== undefined && mounted !== targetSession) return
+                var sessionId = targetSession !== undefined ? targetSession : mounted
+                if (sessionId === undefined) {
+                  if (++tries < 20) setTimeout(attempt, 100)
+                  return
+                }
                 try {
-                  // openTab() already expands a docked column (host stores.ts:
-                  // openContent -> planSetExpanded(true)); a reveal of an open
-                  // docked tab is idempotent. Do NOT follow it with a blind
-                  // toggleExpanded(): reading a stale surface makes that toggle
-                  // collapse the column we just opened.
+                  // openTab() is idempotent for an already-open docked tab and
+                  // always re-expands the column (host stores.ts: openContent
+                  // -> planSetExpanded(true)). This is the reliable way to make
+                  // the board stick across switches. Do NOT follow it with a
+                  // blind toggleExpanded(): a stale surface would collapse the
+                  // column we just opened.
                   sidebarRight.openTab(TAB_KIND)
                   boardOpen.set(true)
                 } catch (e) {
-                  // require() throws while the target session's store has not
-                  // been minted/adopted yet. Clear a global main panel so the
-                  // session surface can mount, then retry.
+                  // require() throws until the target session's store is minted
+                  // and adopted. Clear a global main panel so a session can mount.
                   if (layout && typeof layout.selectPanel === 'function') {
                     try { layout.selectPanel(null) } catch (_) {}
                   }
-                  if (++tries < 12) { setTimeout(attempt, 120) }
+                  if (++tries < 20) setTimeout(attempt, 100)
                   return
                 }
-                // Re-assert only if the board tab is genuinely absent on this
-                // session; re-opening an already open docked tab is harmless.
-                if (!boardTabPresent(sessionId) && ++tries < 12) setTimeout(attempt, 120)
+                // Retry while the board tab is genuinely absent (store not
+                // adopted yet) OR the column is still collapsed. A revealed
+                // floating tab, or a not-yet-committed open, can leave us
+                // collapsed; keep asserting until the board really sticks.
+                var expanded = false
+                try { expanded = typeof sidebarRight.isExpanded === 'function' ? sidebarRight.isExpanded() : false } catch (_) {}
+                if ((!boardTabPresent(sessionId) || !expanded) && ++tries < 20) setTimeout(attempt, 100)
               }
               attempt()
             },
@@ -2475,19 +2486,14 @@ window.__ModuleLoader__.load({
               if (!autoOpen.get()) return
               if (!sessionId || sessionId === lastSession) return
               lastSession = sessionId
-              // Don't fight the user: if they closed the board in this session,
-              // openTabs no longer lists it, but we intentionally re-open on a
-              // fresh session mount — that is the point of "always-on".
-              // Guard on THIS session's tab inventory, not active(): active()
-              // can still report a leftover tab from the previous session at
-              // the instant of the switch, which would skip opening entirely.
-              var boardPresent = false
-              try {
-                if (typeof sr.tabsIn === 'function') {
-                  boardPresent = sr.tabsIn(sessionId).some(function (tab) { return tab && tab.kind === TAB_KIND })
-                }
-              } catch (_) {}
-              if (boardPresent) return
+              // Always re-assert the board on every fresh session mount. The
+              // host keeps each session's sidebar expanded/collapsed state
+              // independently, so a session we visited before can come back
+              // with the board tab still present but its column COLLAPSED.
+              // Skipping when tabsIn() finds the tab (the old behaviour) left
+              // exactly that case unexpanded. openTab() is idempotent and
+              // re-expands the column, so it is safe to call unconditionally;
+              // the user can turn this off with the always-on toggle.
               setTimeout(function () { face.openBoard(sessionId) }, 0)
             })
           }, 'dsh-taskboard: always-on board')
