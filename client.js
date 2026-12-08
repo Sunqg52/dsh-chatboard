@@ -153,6 +153,7 @@ window.__ModuleLoader__.load({
 
     const zh = {
       panel: '会话看板',
+      shortcutToggle: '切换会话看板',
       title: '会话任务看板',
       refresh: '刷新',
       newSession: '新建会话',
@@ -233,6 +234,7 @@ window.__ModuleLoader__.load({
     }
     const en = {
       panel: 'Board',
+      shortcutToggle: 'Toggle session board',
       title: 'Session taskboard',
       refresh: 'Refresh',
       newSession: 'New session',
@@ -2180,7 +2182,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'remote', 'sessions', 'workspaces', 'sidebarRight', 'sidebarRightTabs', 'layout', 'uiWorkspace'],
+      inject: ['slots', 'locale', 'remote', 'sessions', 'workspaces', 'sidebarRight', 'sidebarRightTabs', 'layout', 'uiWorkspace', 'shortcuts'],
       apply(ctx) {
         try {
           console.log('[taskboard] apply START')
@@ -2390,6 +2392,34 @@ window.__ModuleLoader__.load({
             if (!ctx.locale || typeof ctx.locale.register !== 'function') return
             return ctx.locale.register(NS, { zh: zh, en: en })
           }, 'dsh-taskboard: dictionaries')
+
+          // Ctrl/Cmd+Shift+D toggles the session board. Declared for all six
+          // platform profiles (primary expands to Cmd on macOS, Ctrl elsewhere)
+          // and resolves to the same toggle both entry icons use. The shortcuts
+          // service rejects ids/defaults that overlap other commands; KeyD with
+          // primary+shift is free across every profile.
+          ctx.effect(function () {
+            if (!ctx.shortcuts || typeof ctx.shortcuts.register !== 'function') return undefined
+            var binding = { code: 'KeyD', modifiers: ['primary', 'shift'] }
+            return ctx.shortcuts.register({
+              id: 'taskboard.toggle',
+              label: function () { return t('shortcutToggle') },
+              aliases: ['taskboard', 'session board', 'dashboard'],
+              defaults: {
+                'desktop:macos': binding,
+                'desktop:windows': binding,
+                'desktop:linux': binding,
+                'web:macos': binding,
+                'web:windows': binding,
+                'web:linux': binding,
+              },
+              regions: ['page', 'editable', 'terminal'],
+              modals: [],
+              resolve: function () {
+                return { status: 'handled', run: function () { face.toggleBoard() } }
+              },
+            })
+          }, 'dsh-taskboard: toggle shortcut')
 
           // Left-sidebar entry, grouped with the other panel entries (team /
           // automation tasks / session sync). `sidebar.panellist` entries are
