@@ -39,8 +39,8 @@ window.__ModuleLoader__.load({
     // Stored per-session state columns (read/done are hidden tabs but remain
     // valid destinations for "move to" and "mark as read").
     const COLUMNS = ['reply', 'progress', 'unread', 'read', 'done']
-    // "all" first; 待阅 (answered-but-not-opened) last.
-    const TABS = ['all', 'progress', 'reply', 'unread']
+    // "all" first; 待阅 (answered-but-not-opened) last; ★ favorites tab last.
+    const TABS = ['all', 'progress', 'reply', 'unread', 'fav']
 
     // ---- Shared UI state (v4 prototype) -----------------------------------
     // One boolean mirrors whether the board is open in the right sidebar. Both
@@ -145,6 +145,24 @@ window.__ModuleLoader__.load({
       if (!boardPrefs[tab]) boardPrefs[tab] = { pinned: new Set(), order: [] }
       return boardPrefs[tab]
     }
+    // Favorites (★) are a property of the SESSION, not of a tab: the same set
+    // is visible from every tab and mirrored to localStorage so it survives a
+    // full app restart. The dedicated ★ tab lists exactly these sessions.
+    const FAV_KEY = 'dsh.taskboard.favorites'
+    const favorites = (function () {
+      var out = new Set()
+      try {
+        var raw = window.localStorage.getItem(FAV_KEY)
+        var arr = raw ? JSON.parse(raw) : null
+        if (Array.isArray(arr)) {
+          for (var i = 0; i < arr.length; i += 1) out.add(String(arr[i]))
+        }
+      } catch (_) {}
+      return out
+    })()
+    function saveFavorites() {
+      try { window.localStorage.setItem(FAV_KEY, JSON.stringify(Array.from(favorites))) } catch (_) {}
+    }
     function useBoardOpen() {
       var [open, setOpen] = useState(boardOpen.get())
       useEffect(function () { return boardOpen.subscribe(function () { setOpen(boardOpen.get()) }) }, [])
@@ -231,6 +249,19 @@ window.__ModuleLoader__.load({
       save: '保存',
       editDone: '已保存会话信息',
       editNeedSingle: '编辑需选中且仅选中 1 个会话',
+      fav: '★ 收藏',
+      favorite: '收藏',
+      unfavorite: '取消收藏',
+      favToast: '已收藏：{n}',
+      unfavToast: '已取消收藏：{n}',
+      batchUnfav: '取消收藏',
+      unfavConfirmTitle: '确认取消收藏',
+      unfavConfirmBody: '确定要取消收藏选中的 {n} 个会话吗？',
+      unfavConfirmBtn: '确认取消收藏',
+      unfavRunning: '正在取消收藏…',
+      unfavProgress: '已处理 {done} / {total}',
+      unfavDone: '已取消收藏 {n} 个会话',
+      favEmptyHint: '在任意会话行点击 ☆ 即可收藏，收藏后会出现在这里',
     }
     const en = {
       panel: 'Board',
@@ -312,6 +343,19 @@ window.__ModuleLoader__.load({
       save: 'Save',
       editDone: 'Session details saved',
       editNeedSingle: 'Select exactly one session to edit',
+      fav: '★ Favorites',
+      favorite: 'Favorite',
+      unfavorite: 'Unfavorite',
+      favToast: 'Favorited: {n}',
+      unfavToast: 'Unfavorited: {n}',
+      batchUnfav: 'Unfavorite',
+      unfavConfirmTitle: 'Confirm unfavorite',
+      unfavConfirmBody: 'Unfavorite the {n} selected session(s)?',
+      unfavConfirmBtn: 'Confirm unfavorite',
+      unfavRunning: 'Unfavoriting…',
+      unfavProgress: 'Processed {done} / {total}',
+      unfavDone: 'Unfavorited {n} session(s)',
+      favEmptyHint: 'Click ☆ on any session row to favorite it; favorites appear here',
     }
 
     // Per-session title overrides made through the edit dialog. Kept in module
@@ -452,6 +496,7 @@ window.__ModuleLoader__.load({
         fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'nowrap' },
       selAllBox: { width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--dsw-alias-brand-primary, #3370ff)' },
       stopBarFill: { height: '100%', background: 'var(--dsw-alias-warning, #f5a623)', transition: 'width .2s ease' },
+      favBarFill: { height: '100%', background: 'var(--dsw-alias-state-warn-primary, #e8890c)', transition: 'width .2s ease' },
       refreshIco: { display: 'inline-block', transition: 'transform .5s ease', transform: 'none' },
       filterbar: { display: 'flex', alignItems: 'center', gap: '10px', padding: '0 20px 12px', flexShrink: 0 },
       select: {
@@ -611,6 +656,15 @@ window.__ModuleLoader__.load({
       pinBtnOn: {
         color: 'var(--dsw-alias-brand-primary, #3370ff)',
         background: 'var(--dsw-alias-interactive-bg-hover, rgba(51,112,255,.12))',
+      },
+      favBtn: {
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        width: '22px', height: '22px', padding: 0, border: 'none', borderRadius: '5px',
+        background: 'transparent', color: 'var(--dsw-alias-label-tertiary)', cursor: 'pointer',
+      },
+      favBtnOn: {
+        color: 'var(--dsw-alias-state-warn-primary, #e8890c)',
+        background: 'rgba(232,137,12,.12)',
       },
       rowEnd: { display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0, marginLeft: 'auto' },
       rowPinned: { borderLeft: '3px solid var(--dsw-alias-brand-primary, #3370ff)' },
@@ -857,10 +911,14 @@ window.__ModuleLoader__.load({
       const [pinJob, setPinJob] = useState(null)
       // Single-session edit dialog: editJob = {id, title, col} or null.
       const [editJob, setEditJob] = useState(null)
+      // Batch-unfavorite confirmation + progress. favJob = {targets, done, phase}
+      // where phase is 'confirm' | 'running'. Mirrors the archive/stop dialogs.
+      const [favJob, setFavJob] = useState(null)
       // v4: local pin/drag-order state lives in boardPrefs (module scope) so it
       // survives a tab close/reopen or a refresh; a tick forces re-render when
       // the shared object mutates.
       const [prefsTick, setPrefsTick] = useState(0)
+      const [favTick, setFavTick] = useState(0)
       const dragRef = useRef({ id: null, pinned: null, over: null, pos: null })
       // Narrow-panel adaptation: measure our own width and switch density.
       const rootRef = useRef(null)
@@ -1017,11 +1075,12 @@ window.__ModuleLoader__.load({
       // Bucket session ids by column, honoring filters. Archived sessions are
       // excluded: DSH keeps them in the raw session list but hides them in its
       // own browser via the workspace snapshot's archivedSessionIds.
-      var columns = { reply: [], progress: [], unread: [], read: [], done: [] }
+      var columns = { reply: [], progress: [], unread: [], read: [], done: [], fav: [] }
       var allIds = []
       var needle = search ? search.toLowerCase() : ''
       var archivedIds = getArchivedIds ? getArchivedIds() : new Set()
       void archivedTick
+      void favTick
       for (var idx = 0; idx < ids.length; idx += 1) {
         var id = ids[idx]
         var session = byId[id]
@@ -1040,6 +1099,8 @@ window.__ModuleLoader__.load({
         for (var ci = 0; ci < cols.length; ci += 1) {
           if (columns[cols[ci]]) columns[cols[ci]].push(id)
         }
+        // Favorites are an independent, session-level set shown in the ★ tab.
+        if (favorites.has(id)) columns.fav.push(id)
       }
 
       function applyState(id, column) {
@@ -1212,6 +1273,47 @@ window.__ModuleLoader__.load({
           h('span', { style: Object.assign({}, S.stateDot, { background: info.c.fg }) }),
           h('span', { className: 'tb-state-label' }, info.label),
         )
+      }
+
+      // Favorites are session-level (not per-tab) and independent of pin/order.
+      function isFav(id) { return favorites.has(id) }
+      function toggleFav(id) {
+        var was = favorites.has(id)
+        if (was) favorites.delete(id)
+        else favorites.add(id)
+        saveFavorites()
+        setFavTick(function (x) { return x + 1 })
+        setToast(fmtText(was ? t('unfavToast') : t('favToast'), 'n', titleOf(id)))
+      }
+
+      // Batch unfavorite: confirm inside the panel, then remove each selected
+      // session from the favorites set with a progress bar. No undo (a
+      // confirmation already protects this destructive-ish action).
+      function requestUnfav() {
+        var targets = Array.from(selected).filter(isFav)
+        if (targets.length === 0) return
+        setFavJob({ targets: targets, done: 0, phase: 'confirm' })
+      }
+      function runUnfav(job) {
+        var targets = job.targets
+        var done = 0
+        setFavJob({ targets: targets, done: 0, phase: 'running' })
+        setSelected(new Set())
+        var timer = setInterval(function () {
+          if (done < targets.length) {
+            favorites.delete(targets[done])
+            done += 1
+            saveFavorites()
+            setFavTick(function (x) { return x + 1 })
+            setFavJob({ targets: targets, done: done, phase: 'running' })
+          } else {
+            clearInterval(timer)
+            setFavJob({ targets: targets, done: targets.length, phase: 'done' })
+            undoRef.current = null
+            setToast(fmtText(t('unfavDone'), 'n', targets.length))
+            setTimeout(function () { setFavJob(null) }, 900)
+          }
+        }, 280)
       }
 
       // Every pin/order operation is scoped to the active tab via prefsFor().
@@ -1588,6 +1690,7 @@ window.__ModuleLoader__.load({
         var currentCol = columnOf(id)
         var isSelected = selected.has(id)
         var pinned = isPinned(id)
+        var faved = isFav(id)
         var d = dragRef.current
         var dragging = d.id === id
         var dropCls = d.over === id ? (d.pos === 'before' ? S.dropBefore : S.dropAfter) : null
@@ -1643,6 +1746,20 @@ window.__ModuleLoader__.load({
             stateChip(id, currentCol),
             h('button', {
               type: 'button',
+              style: faved ? Object.assign({}, S.favBtn, S.favBtnOn) : S.favBtn,
+              title: faved ? t('unfavorite') : t('favorite'),
+              'aria-label': faved ? t('unfavorite') : t('favorite'),
+              'data-tb-nodrag': '1',
+              onClick: function (e) { e.stopPropagation(); toggleFav(id) },
+            },
+              h('svg', { width: '14', height: '14', viewBox: '0 0 24 24',
+                fill: faved ? 'currentColor' : 'none', stroke: 'currentColor', strokeWidth: '2',
+                strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+                h('path', { d: 'M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z' }),
+              ),
+            ),
+            h('button', {
+              type: 'button',
               style: pinned ? Object.assign({}, S.pinBtn, S.pinBtnOn) : S.pinBtn,
               title: pinned ? t('unpin') : t('pin'),
               'aria-label': pinned ? t('unpin') : t('pin'),
@@ -1678,10 +1795,13 @@ window.__ModuleLoader__.load({
           // pinned row would be counted but never shown.
           if (!activeList.length) {
             var emptyZoneStyle = dGroupActive('normal')
+            var emptyMsg = activeTab === 'fav'
+              ? (loading ? t('loading') : t('favEmptyHint'))
+              : (loading ? t('loading') : t('empty'))
             return h('div', { style: Object.assign({}, S.empty, emptyZoneStyle),
               onDragOver: function (e) { onDragOver(e, null, 'normal') },
               onDrop: function (e) { onDrop(e) },
-            }, loading ? t('loading') : t('empty'))
+            }, emptyMsg)
           }
           return activeList.map(function (id) { return renderRow(id, isPinned(id) ? 'pinned' : 'normal', 0) })
         }
@@ -1817,6 +1937,8 @@ window.__ModuleLoader__.load({
         batchButtons.push({ key: 'primary', label: t('batchStop'), primary: true, needSel: true, run: requestStop })
       } else if (activeTab === 'all') {
         batchButtons.push({ key: 'primary', label: t('batchArchive'), primary: true, needSel: true, run: requestArchive })
+      } else if (activeTab === 'fav') {
+        batchButtons.push({ key: 'primary', label: t('batchUnfav'), primary: true, needSel: true, run: requestUnfav })
       }
       if (showSelection) {
         batchButtons.push({ key: 'togglePin', label: pinActionLabel(), primary: false, needSel: true, run: requestPinAction })
@@ -2096,6 +2218,48 @@ window.__ModuleLoader__.load({
                   h('div', { style: S.archiveProgressText },
                     t('stopping'),
                     ' (' + stopJob.done + '/' + stopJob.targets.length + ')',
+                  ),
+                ),
+            ),
+          )
+          : null,
+        // Batch-unfavorite confirmation + progress (favorites tab only).
+        favJob
+          ? h('div', { style: S.dialogMask, className: 'tb-fav-dialog' },
+            h('div', { style: S.dialog },
+              h('div', { style: S.dialogTitle }, t('unfavConfirmTitle')),
+              favJob.phase === 'confirm'
+                ? h('div', {},
+                  h('div', { style: S.dialogBody }, fmtText(t('unfavConfirmBody'), 'n', favJob.targets.length)),
+                  h('div', { style: S.dialogBtns },
+                    h('button', {
+                      type: 'button', style: S.btn,
+                      onClick: function () { setFavJob(null) },
+                    }, t('cancel')),
+                    h('button', {
+                      type: 'button', style: Object.assign({}, S.btnPrimary, {
+                        background: 'var(--dsw-alias-state-warn-primary, #e8890c)',
+                        borderColor: 'var(--dsw-alias-state-warn-primary, #e8890c)',
+                      }),
+                      onClick: function () { runUnfav(favJob) },
+                    }, t('unfavConfirmBtn')),
+                  ),
+                )
+                : h('div', { style: S.archiveProgress },
+                  h('div', { style: S.archiveBarTrack },
+                    h('div', {
+                      style: Object.assign({}, S.favBarFill, {
+                        width: (favJob.targets.length
+                          ? Math.round((favJob.done / favJob.targets.length) * 100)
+                          : 0) + '%',
+                      }),
+                    }),
+                  ),
+                  h('div', { style: S.archiveProgressText },
+                    favJob.phase === 'done'
+                      ? fmtText(t('unfavDone'), 'n', favJob.done)
+                      : t('unfavRunning'),
+                    ' ' + fmtText(t('unfavProgress'), 'done', favJob.done).replace('{total}', String(favJob.targets.length)),
                   ),
                 ),
             ),
