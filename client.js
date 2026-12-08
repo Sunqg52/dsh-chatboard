@@ -1889,6 +1889,12 @@ window.__ModuleLoader__.load({
         var pa = isPinned(a) ? 0 : 1
         var pb = isPinned(b) ? 0 : 1
         if (pa !== pb) return pa - pb
+        // When the user explicitly chose "按时间排序", a stale drag rank must
+        // not silently override it — enforce the time order directly here so
+        // the choice actually takes effect regardless of any saved drag order.
+        if (activeTab === 'all' && allSort === 'time') {
+          return ((byId[b] && byId[b].updatedAt) || 0) - ((byId[a] && byId[a].updatedAt) || 0)
+        }
         var ra = rank[a] === undefined ? 1000000 : rank[a]
         var rb = rank[b] === undefined ? 1000000 : rank[b]
         if (ra !== rb) return ra - rb
