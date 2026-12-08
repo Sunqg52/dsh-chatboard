@@ -2393,32 +2393,39 @@ window.__ModuleLoader__.load({
             return ctx.locale.register(NS, { zh: zh, en: en })
           }, 'dsh-taskboard: dictionaries')
 
-          // Ctrl/Cmd+Shift+D toggles the session board. Declared for all six
-          // platform profiles (primary expands to Cmd on macOS, Ctrl elsewhere)
-          // and resolves to the same toggle both entry icons use. The shortcuts
-          // service rejects ids/defaults that overlap other commands; KeyD with
-          // primary+shift is free across every profile.
+          // Ctrl/Cmd+Shift+D toggles the session board. `primary` expands to Cmd
+          // on macOS and Ctrl elsewhere. Note: shortcuts.register() validates
+          // every declared profile and THROWS if any binding is rejected. A
+          // primary+shift combo is disallowed on `web:linux` (isWebBindingAllowed
+          // only permits a small allowlist there), so — like DSH's own
+          // ui-layout command — we deliberately omit web:linux. Also wrap the
+          // whole thing in try/catch: a registration failure must never abort
+          // apply() and take down the sidebar entry / other slots below.
           ctx.effect(function () {
             if (!ctx.shortcuts || typeof ctx.shortcuts.register !== 'function') return undefined
-            var binding = { code: 'KeyD', modifiers: ['primary', 'shift'] }
-            return ctx.shortcuts.register({
-              id: 'taskboard.toggle',
-              label: function () { return t('shortcutToggle') },
-              aliases: ['taskboard', 'session board', 'dashboard'],
-              defaults: {
-                'desktop:macos': binding,
-                'desktop:windows': binding,
-                'desktop:linux': binding,
-                'web:macos': binding,
-                'web:windows': binding,
-                'web:linux': binding,
-              },
-              regions: ['page', 'editable', 'terminal'],
-              modals: [],
-              resolve: function () {
-                return { status: 'handled', run: function () { face.toggleBoard() } }
-              },
-            })
+            try {
+              var binding = { code: 'KeyD', modifiers: ['primary', 'shift'] }
+              return ctx.shortcuts.register({
+                id: 'taskboard.toggle',
+                label: function () { return t('shortcutToggle') },
+                aliases: ['taskboard', 'session board', 'dashboard'],
+                defaults: {
+                  'desktop:macos': binding,
+                  'desktop:windows': binding,
+                  'desktop:linux': binding,
+                  'web:macos': binding,
+                  'web:windows': binding,
+                },
+                regions: ['page', 'editable', 'terminal'],
+                modals: [],
+                resolve: function () {
+                  return { status: 'handled', run: function () { face.toggleBoard() } }
+                },
+              })
+            } catch (e) {
+              console.warn('[taskboard] shortcut registration skipped:', e && e.message ? e.message : e)
+              return undefined
+            }
           }, 'dsh-taskboard: toggle shortcut')
 
           // Left-sidebar entry, grouped with the other panel entries (team /
