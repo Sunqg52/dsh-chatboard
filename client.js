@@ -1039,14 +1039,16 @@ window.__ModuleLoader__.load({
         var status = statusMap && statusMap.get ? statusMap.get(id) : undefined
         if (status && status.pendingInteraction !== undefined) return 'reply'
         if (status && status.running === true) return 'progress'
-        // The system "answered but not acknowledged outside the main view"
-        // signal is authoritative: a stale persisted read must not hide a
-        // session that DSH still considers 待阅 — unless the user explicitly
-        // acknowledged it via 已阅 in this board.
-        if (status && status.completionUnread === true && !ackRef.current.acked.has(id)) return 'unread'
         var persisted = stateBySession.get(id)
-        // A manual read/done (with no pending system unread) stays acknowledged.
+        // A manual read/done is a persistent user acknowledgement and must win
+        // over the host's completionUnread signal. Previously the completionUnread
+        // branch came first and the local "已阅" ack lived only in an in-memory
+        // ref; after a panel refresh that ref was empty, so sessions the user had
+        // marked read (whose completionUnread was still true because DSH only
+        // clears it by opening the session in the main view) snapped back to 待阅.
+        // Honouring the persisted state here keeps 已阅 stable across refreshes.
         if (persisted === 'read' || persisted === 'done') return persisted
+        if (status && status.completionUnread === true && !ackRef.current.acked.has(id)) return 'unread'
         // Stale live states from an earlier run must not pin a session anywhere.
         if (persisted === 'progress' || persisted === 'reply') return 'unread'
         return persisted || 'unread'
