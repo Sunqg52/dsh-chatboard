@@ -948,21 +948,28 @@ window.__ModuleLoader__.load({
       }, [])
       // DSH can only clear completionUnread by opening a session in the main
       // view. A local "已阅" therefore needs its own ack marker, scoped to the
-      // current unread episode: a fresh false->true transition drops the ack
-      // so a newly answered session reappears in 待阅.
-      // Both maps are mirrored to localStorage. The ack must survive a panel
-      // refresh or a session the user marked 已阅 (whose completionUnread DSH
-      // never cleared) falls back into 待阅. prevUnread is persisted too so the
-      // first effect run after a refresh does not mistake an old episode for a
-      // new one and wipe the restored ack.
+      // current unread episode. Marking read stores a fingerprint of the
+      // session's latest activity; if that fingerprint advances while
+      // completionUnread is still true, a NEW answer has arrived and the ack is
+      // dropped so the session reappears in 待阅. This does NOT rely on a
+      // false->true transition, which never happens when the user only marks
+      // read from the board (DSH keeps completionUnread true forever).
+      // Both maps are mirrored to localStorage so an ack survives a panel
+      // refresh / remount. prevUnread is persisted too so the first effect run
+      // after a refresh does not mistake an old episode for a new one.
       const ACK_KEY = 'dsh.taskboard.ack'
       const PREVUNREAD_KEY = 'dsh.taskboard.prevUnread'
       function loadAckState() {
-        var acked = new Set()
+        var acked = new Map()
         var prevUnread = new Map()
         try {
-          var arr = JSON.parse(window.localStorage.getItem(ACK_KEY) || '[]')
-          if (Array.isArray(arr)) for (var i = 0; i < arr.length; i += 1) acked.add(String(arr[i]))
+          var rawAck = JSON.parse(window.localStorage.getItem(ACK_KEY) || '[]')
+          if (Array.isArray(rawAck)) {
+            // legacy format: array of ids -> empty fingerprint; invalidated once
+            for (var i = 0; i < rawAck.length; i += 1) acked.set(String(rawAck[i]), '')
+          } else if (rawAck && typeof rawAck === 'object') {
+            for (var k0 of Object.keys(rawAck)) acked.set(k0, String(rawAck[k0] || ''))
+          }
         } catch (_) {}
         try {
           var raw = JSON.parse(window.localStorage.getItem(PREVUNREAD_KEY) || '[]')
@@ -977,7 +984,9 @@ window.__ModuleLoader__.load({
       const ackRef = useRef(loadAckState())
       function saveAckState() {
         try {
-          window.localStorage.setItem(ACK_KEY, JSON.stringify(Array.from(ackRef.current.acked)))
+          var obj = {}
+          ackRef.current.acked.forEach(function (fp, id) { obj[id] = fp })
+          window.localStorage.setItem(ACK_KEY, JSON.stringify(obj))
           window.localStorage.setItem(PREVUNREAD_KEY, JSON.stringify(Array.from(ackRef.current.prevUnread.keys())))
         } catch (_) {}
       }
@@ -1033,8 +1042,19 @@ window.__ModuleLoader__.load({
         return function () { clearTimeout(timer) }
       }, [toast])
 
-      // Track completionUnread transitions: a new "answered" episode clears any
-      // previous local ack for that session so it shows up in 待阅 again.
+      // A completion episode is fingerprinted by the session's latest activity
+      // stamp. When a new turn finishes, updatedAt advances even when DSH never
+      // toggled completionUnread back to false (the board-only "已阅" case).
+      function completionFingerprint(id) {
+        var s = sessionSnapshot && sessionSnapshot.byId ? sessionSnapshot.byId[id] : undefined
+        return String((s && (s.updatedAt || s.lastActivityAt)) || '')
+      }
+
+      // Track completionUnread episodes: a NEW answer clears any previous local
+      // ack for that session so it shows up in 待阅 again. We rely on the activity
+      // fingerprint rather than a false->true transition, because marking 已阅
+      // from the board never lets DSH clear completionUnread, so the flag can
+      // stay true across two consecutive tasks on the same session.
       useEffect(function () {
         if (!statusMap || typeof statusMap.forEach !== 'function') return
         var ack = ackRef.current
@@ -1043,17 +1063,23 @@ window.__ModuleLoader__.load({
         statusMap.forEach(function (status, id) {
           var unread = !!(status && status.completionUnread === true)
           var was = ack.prevUnread.get(id) === true
-          if (unread && !was) {
-            ack.acked.delete(id)   // new episode -> forget prior ack
-            changed = true
+          if (unread) {
+            var fp = completionFingerprint(id)
+            // New episode if the flag just flipped false->true, OR a new answer
+            // advanced the activity stamp while the flag stayed true.
+            if (!was || (ack.acked.has(id) && ack.acked.get(id) !== fp)) {
+              ack.acked.delete(id)
+              changed = true
+            }
+            nextPrev.set(id, true)
+          } else {
+            if (was) changed = true
+            ack.prevUnread.delete(id)
           }
-          if (!unread && was) changed = true
-          if (!unread) ack.prevUnread.delete(id)
-          else nextPrev.set(id, true)
         })
         ack.prevUnread = nextPrev
         if (changed) saveAckState()
-      }, [statusMap])
+      }, [statusMap, sessionSnapshot])
 
       const ids = sessionSnapshot && sessionSnapshot.ids ? sessionSnapshot.ids : []
       const byId = sessionSnapshot && sessionSnapshot.byId ? sessionSnapshot.byId : {}
@@ -1143,8 +1169,9 @@ window.__ModuleLoader__.load({
       function applyState(id, column) {
         var previous = states.find(function (s) { return s.sessionId === id })
         // Marking read/done is an explicit acknowledgement of the current
-        // completionUnread episode, so the session leaves 待阅 locally.
-        if (column === 'read' || column === 'done') ackRef.current.acked.add(id)
+        // completionUnread episode, so the session leaves 待阅 locally. Store
+        // the activity fingerprint so a NEW answer (advanced stamp) re-opens it.
+        if (column === 'read' || column === 'done') ackRef.current.acked.set(id, completionFingerprint(id))
         else ackRef.current.acked.delete(id)
         saveAckState()
         var optimistic = { sessionId: id, column: column, updatedAt: Date.now() }
