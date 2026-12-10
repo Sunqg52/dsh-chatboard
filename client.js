@@ -552,8 +552,8 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-label-secondary)',
       },
       tabActive: {
-        color: 'var(--dsw-alias-brand-primary, var(--dsw-alias-label-primary))', fontWeight: 600,
-        borderBottomColor: 'var(--dsw-alias-brand-primary, var(--dsw-alias-label-primary))',
+        color: 'var(--dsw-alias-brand-primary, #3370ff)', fontWeight: 600,
+        borderBottomColor: 'var(--dsw-alias-brand-primary, #3370ff)',
       },
       tabCount: {
         minWidth: '20px', padding: '0 6px', height: '18px', lineHeight: '18px', borderRadius: '9px',
