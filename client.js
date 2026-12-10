@@ -548,7 +548,10 @@ window.__ModuleLoader__.load({
       },
       tab: {
         padding: '11px 14px 10px', border: 'none', background: 'transparent', cursor: 'pointer', fontSize: '13px',
-        borderBottom: '2px solid transparent', display: 'inline-flex', alignItems: 'center', gap: '7px', whiteSpace: 'nowrap',
+        // Declare borderBottomColor explicitly: the active style overrides it,
+        // and on switching back a style-diff that clears the inline
+        // border-bottom-color would otherwise fall back to currentColor (dark).
+        borderBottom: '2px solid transparent', borderBottomColor: 'transparent', display: 'inline-flex', alignItems: 'center', gap: '7px', whiteSpace: 'nowrap',
         color: 'var(--dsw-alias-label-secondary)',
       },
       tabActive: {
