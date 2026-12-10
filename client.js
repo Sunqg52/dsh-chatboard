@@ -923,6 +923,26 @@ window.__ModuleLoader__.load({
       // Narrow-panel adaptation: measure our own width and switch density.
       const rootRef = useRef(null)
       const [density, setDensity] = useState('roomy')
+      // Mouse-wheel horizontal scrolling for the tab strip: a plain vertical
+      // wheel does not move an overflowX container, so translate deltaY into
+      // scrollLeft. Native non-passive listener so preventDefault() works.
+      const tabsRef = useRef(null)
+      useEffect(function () {
+        var el = tabsRef.current
+        if (!el) return undefined
+        function onWheel(e) {
+          if (el.scrollWidth <= el.clientWidth) return // no horizontal overflow
+          var dy = e.deltaY
+          if (!dy) return
+          if (e.deltaMode === 1) dy *= 16       // line mode
+          else if (e.deltaMode === 2) dy *= el.clientWidth // page mode
+          var before = el.scrollLeft
+          el.scrollLeft += dy
+          if (el.scrollLeft !== before) e.preventDefault()
+        }
+        el.addEventListener('wheel', onWheel, { passive: false })
+        return function () { el.removeEventListener('wheel', onWheel) }
+      }, [])
       const [filterOpen, setFilterOpen] = useState(false)
       const [moreOpen, setMoreOpen] = useState(false)
       const [topMoreOpen, setTopMoreOpen] = useState(false)
@@ -2153,7 +2173,7 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
-        h('div', { style: S.tabs },
+        h('div', { ref: tabsRef, style: S.tabs },
           TABS.map(function (tab) {
             var count = tab === 'all' ? allIds.length : (columns[tab] || []).length
             var isActive = activeTab === tab
