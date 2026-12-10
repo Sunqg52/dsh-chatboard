@@ -950,7 +950,37 @@ window.__ModuleLoader__.load({
       // view. A local "已阅" therefore needs its own ack marker, scoped to the
       // current unread episode: a fresh false->true transition drops the ack
       // so a newly answered session reappears in 待阅.
-      const ackRef = useRef({ acked: new Set(), prevUnread: new Map() })
+      // Both maps are mirrored to localStorage. The ack must survive a panel
+      // refresh or a session the user marked 已阅 (whose completionUnread DSH
+      // never cleared) falls back into 待阅. prevUnread is persisted too so the
+      // first effect run after a refresh does not mistake an old episode for a
+      // new one and wipe the restored ack.
+      const ACK_KEY = 'dsh.taskboard.ack'
+      const PREVUNREAD_KEY = 'dsh.taskboard.prevUnread'
+      function loadAckState() {
+        var acked = new Set()
+        var prevUnread = new Map()
+        try {
+          var arr = JSON.parse(window.localStorage.getItem(ACK_KEY) || '[]')
+          if (Array.isArray(arr)) for (var i = 0; i < arr.length; i += 1) acked.add(String(arr[i]))
+        } catch (_) {}
+        try {
+          var raw = JSON.parse(window.localStorage.getItem(PREVUNREAD_KEY) || '[]')
+          if (Array.isArray(raw)) {
+            for (var j = 0; j < raw.length; j += 1) prevUnread.set(String(raw[j]), true)
+          } else if (raw && typeof raw === 'object') {
+            for (var k of Object.keys(raw)) if (raw[k]) prevUnread.set(k, true)
+          }
+        } catch (_) {}
+        return { acked: acked, prevUnread: prevUnread }
+      }
+      const ackRef = useRef(loadAckState())
+      function saveAckState() {
+        try {
+          window.localStorage.setItem(ACK_KEY, JSON.stringify(Array.from(ackRef.current.acked)))
+          window.localStorage.setItem(PREVUNREAD_KEY, JSON.stringify(Array.from(ackRef.current.prevUnread.keys())))
+        } catch (_) {}
+      }
 
       const sessionSnapshot = useSessions ? useSessions(function (s) { return s }) : { ids: [], byId: {} }
       const statusMap = useSessionStatus ? useSessionStatus(function (s) { return s }) : new Map()
@@ -1009,14 +1039,20 @@ window.__ModuleLoader__.load({
         if (!statusMap || typeof statusMap.forEach !== 'function') return
         var ack = ackRef.current
         var nextPrev = new Map()
+        var changed = false
         statusMap.forEach(function (status, id) {
           var unread = !!(status && status.completionUnread === true)
           var was = ack.prevUnread.get(id) === true
-          if (unread && !was) ack.acked.delete(id)   // new episode -> forget prior ack
+          if (unread && !was) {
+            ack.acked.delete(id)   // new episode -> forget prior ack
+            changed = true
+          }
+          if (!unread && was) changed = true
           if (!unread) ack.prevUnread.delete(id)
           else nextPrev.set(id, true)
         })
         ack.prevUnread = nextPrev
+        if (changed) saveAckState()
       }, [statusMap])
 
       const ids = sessionSnapshot && sessionSnapshot.ids ? sessionSnapshot.ids : []
@@ -1040,15 +1076,14 @@ window.__ModuleLoader__.load({
         if (status && status.pendingInteraction !== undefined) return 'reply'
         if (status && status.running === true) return 'progress'
         var persisted = stateBySession.get(id)
-        // A manual read/done is a persistent user acknowledgement and must win
-        // over the host's completionUnread signal. Previously the completionUnread
-        // branch came first and the local "已阅" ack lived only in an in-memory
-        // ref; after a panel refresh that ref was empty, so sessions the user had
-        // marked read (whose completionUnread was still true because DSH only
-        // clears it by opening the session in the main view) snapped back to 待阅.
-        // Honouring the persisted state here keeps 已阅 stable across refreshes.
-        if (persisted === 'read' || persisted === 'done') return persisted
+        // A freshly completed task (completionUnread === true) must show up in
+        // 待阅 unless the user explicitly acknowledged THIS episode. The ack is
+        // episode-scoped and persisted: a false->true transition clears it, and
+        // it now survives a panel refresh. A stale persisted "read/done" from a
+        // previous episode must NOT hide a newly completed task, so the live
+        // completionUnread signal is checked before the persisted state.
         if (status && status.completionUnread === true && !ackRef.current.acked.has(id)) return 'unread'
+        if (persisted === 'read' || persisted === 'done') return persisted
         // Stale live states from an earlier run must not pin a session anywhere.
         if (persisted === 'progress' || persisted === 'reply') return 'unread'
         return persisted || 'unread'
@@ -1111,6 +1146,7 @@ window.__ModuleLoader__.load({
         // completionUnread episode, so the session leaves 待阅 locally.
         if (column === 'read' || column === 'done') ackRef.current.acked.add(id)
         else ackRef.current.acked.delete(id)
+        saveAckState()
         var optimistic = { sessionId: id, column: column, updatedAt: Date.now() }
         setStates(function (prev) {
           var found = false
