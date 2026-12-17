@@ -39,8 +39,63 @@ window.__ModuleLoader__.load({
     // Stored per-session state columns (read/done are hidden tabs but remain
     // valid destinations for "move to" and "mark as read").
     const COLUMNS = ['reply', 'progress', 'unread', 'read', 'done']
-    // "all" first; 待阅 (answered-but-not-opened) last; ★ favorites tab last.
-    const TABS = ['all', 'progress', 'reply', 'unread', 'fav']
+    // Tabs are editable: their order and labels can be changed in panel-edit
+    // mode and are persisted to localStorage. The set of tab KEYS is fixed;
+    // only the order and the (optional) label overrides are user-controlled.
+    const TAB_DEFS = [
+      { key: 'all', ico: '▦' },
+      { key: 'progress', ico: '◐' },
+      { key: 'reply', ico: '◔' },
+      { key: 'unread', ico: '●' },
+      { key: 'fav', ico: '☆' },
+    ]
+    const TAB_KEYS = TAB_DEFS.map(function (d) { return d.key })
+    function tabIcon(key) {
+      for (var i = 0; i < TAB_DEFS.length; i += 1) if (TAB_DEFS[i].key === key) return TAB_DEFS[i].ico
+      return '•'
+    }
+    function defaultTabs() {
+      return TAB_KEYS.map(function (k) { return { key: k, label: '' } })
+    }
+    function normalizeTabs(arr) {
+      var out = []
+      if (Array.isArray(arr)) {
+        for (var i = 0; i < arr.length; i += 1) {
+          var it = arr[i]
+          if (!it || typeof it.key !== 'string' || TAB_KEYS.indexOf(it.key) < 0) continue
+          if (out.some(function (x) { return x.key === it.key })) continue
+          out.push({ key: it.key, label: typeof it.label === 'string' ? it.label.trim() : '' })
+        }
+      }
+      for (var j = 0; j < TAB_KEYS.length; j += 1) {
+        if (!out.some(function (x) { return x.key === TAB_KEYS[j] })) out.push({ key: TAB_KEYS[j], label: '' })
+      }
+      return out
+    }
+    const TABS_KEY = 'dsh.taskboard.tabs'
+    const tabStore = (function () {
+      var value = defaultTabs()
+      try {
+        var raw = window.localStorage.getItem(TABS_KEY)
+        if (raw) value = normalizeTabs(JSON.parse(raw))
+      } catch (_) {}
+      var listeners = new Set()
+      return {
+        get: function () { return value },
+        set: function (v) {
+          value = normalizeTabs(v)
+          try { window.localStorage.setItem(TABS_KEY, JSON.stringify(value)) } catch (_) {}
+          for (var l of Array.from(listeners)) { try { l() } catch (_) {} }
+        },
+        subscribe: function (fn) {
+          listeners.add(fn)
+          return function () { listeners.delete(fn) }
+        },
+      }
+    })()
+    function tabLabel(tab, t) {
+      return tab && tab.label && tab.label.trim() ? tab.label : t(tab ? tab.key : 'all')
+    }
 
     // ---- Shared UI state (v4 prototype) -----------------------------------
     // One boolean mirrors whether the board is open in the right sidebar. Both
@@ -88,22 +143,12 @@ window.__ModuleLoader__.load({
     }
     const activeTabStore = createStoredStore(
       'dsh.taskboard.activeTab', 'all',
-      function (v) { return TABS.indexOf(v) >= 0 }
+      function (v) { return TAB_KEYS.indexOf(v) >= 0 }
     )
-    // "Always-on board": when a session surface mounts in the right sidebar,
-    // automatically open the board tab for that session. Persisted locally.
-    var AUTOOPEN_KEY = 'dsh.taskboard.autoOpen'
-    function readAutoOpen() {
-      try {
-        var v = window.localStorage.getItem(AUTOOPEN_KEY)
-        return v === null ? true : v === '1'
-      } catch (_) { return true }
-    }
-    function writeAutoOpen(v) {
-      try { window.localStorage.setItem(AUTOOPEN_KEY, v ? '1' : '0') } catch (_) {}
-    }
-    const autoOpen = createToggleStore()
-    autoOpen.set(readAutoOpen())
+    // v8 dual position: the board lives either in the main panel ('main',
+    // default) or as a right-Sidebar tab ('side'). Persisted across restarts.
+    const POS_KEY = 'dsh.taskboard.pos'
+    const posStore = createStoredStore(POS_KEY, 'main', function (v) { return v === 'main' || v === 'side' })
     function useStoreValue(store) {
       var [v, setV] = useState(store.get())
       useEffect(function () { return store.subscribe(function () { setV(store.get()) }) }, [store])
@@ -172,6 +217,7 @@ window.__ModuleLoader__.load({
     const zh = {
       panel: '会话看板',
       shortcutToggle: '切换会话看板',
+      shortcutOpenSide: '在右侧栏打开会话看板',
       title: '会话任务看板',
       refresh: '刷新',
       newSession: '新建会话',
@@ -191,8 +237,6 @@ window.__ModuleLoader__.load({
       running: '运行中',
       approval: '待审批',
       question: '待回答',
-      autoOpen: '会话看板常驻',
-      autoOpenHint: '切换到新会话时自动展开看板',
       empty: '暂无会话',
       loading: '加载中…',
       error: '操作失败，已回滚',
@@ -262,10 +306,22 @@ window.__ModuleLoader__.load({
       unfavProgress: '已处理 {done} / {total}',
       unfavDone: '已取消收藏 {n} 个会话',
       favEmptyHint: '在任意会话行点击 ☆ 即可收藏，收藏后会出现在这里',
+      panelEdit: '面板编辑',
+      panelEditHint: '面板编辑模式',
+      panelEditHelp: '拖拽标签左侧手柄可调整顺序，双击标签名或点 ✎ 可改名',
+      moveToSide: '移到侧栏',
+      moveToMain: '移到主面板',
+      movePosition: '显示位置',
+      enterSave: '回车保存',
+      editTab: '编辑标签',
+      renameTab: '双击改名',
+      tabDrag: '拖动排序',
+      tabHoverTitle: '双击改名',
     }
     const en = {
       panel: 'Board',
       shortcutToggle: 'Toggle session board',
+      shortcutOpenSide: 'Open session board in right sidebar',
       title: 'Session taskboard',
       refresh: 'Refresh',
       newSession: 'New session',
@@ -285,8 +341,6 @@ window.__ModuleLoader__.load({
       running: 'Running',
       approval: 'Approval needed',
       question: 'Question',
-      autoOpen: 'Always-on board',
-      autoOpenHint: 'Auto-expand the board when switching sessions',
       empty: 'No sessions',
       loading: 'Loading…',
       error: 'Update failed, reverted',
@@ -356,6 +410,17 @@ window.__ModuleLoader__.load({
       unfavProgress: 'Processed {done} / {total}',
       unfavDone: 'Unfavorited {n} session(s)',
       favEmptyHint: 'Click ☆ on any session row to favorite it; favorites appear here',
+      panelEdit: 'Panel edit',
+      panelEditHint: 'Panel edit mode',
+      panelEditHelp: 'Drag the handle on a tab to reorder; double-click a name or click ✎ to rename',
+      moveToSide: 'Move to sidebar',
+      moveToMain: 'Move to main panel',
+      movePosition: 'Display position',
+      enterSave: 'Enter to save',
+      editTab: 'Edit tab',
+      renameTab: 'Double-click to rename',
+      tabDrag: 'Drag to reorder',
+      tabHoverTitle: 'Double-click to rename',
     }
 
     // Per-session title overrides made through the edit dialog. Kept in module
@@ -765,6 +830,42 @@ window.__ModuleLoader__.load({
       '.tb-drag { opacity: .5; transition: opacity .16s ease; }',
     ].join('\n')
 
+    // v7/v8 additions: live stat cards, panel-edit mode bar, and editable tabs.
+    const V78_CSS = [
+      // Stats strip: one clickable card per non-"all" tab, in tab order.
+      '.tb-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 10px; padding: 0 20px 14px; flex-shrink: 0; }',
+      '.tb-root.tb-density-tiny .tb-stats { display: none !important; }',
+      '.tb-stat { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: transparent; color: var(--dsw-alias-label-primary); cursor: pointer; text-align: left; font-family: inherit; min-width: 0; }',
+      '.tb-stat:hover { border-color: var(--dsw-alias-brand-primary, #3370ff); background: var(--dsw-alias-interactive-bg-hover, rgba(51,112,255,.08)); }',
+      '.tb-stat.tb-on { border-color: var(--dsw-alias-brand-primary, #3370ff); background: rgba(51,112,255,.08); }',
+      '.tb-stat .tb-n { font-size: 26px; font-weight: 700; line-height: 1.05; }',
+      '.tb-stat .tb-l { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dsw-alias-label-tertiary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+      '.tb-stat .tb-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }',
+      // Panel edit hint bar.
+      '.tb-editbar { display: flex; align-items: center; gap: 7px; padding: 7px 20px; font-size: 11px; color: var(--dsw-alias-brand-primary, #3370ff); background: rgba(51,112,255,.08); border-bottom: 1px solid rgba(51,112,255,.22); flex-shrink: 0; }',
+      '.tb-editbar .tb-pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-brand-primary, #3370ff); animation: tb-pulse 1.4s infinite; }',
+      '@keyframes tb-pulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }',
+      '.tb-editbar b { font-weight: 650; }',
+      // Tabs in edit mode: dashed outlines, always-visible handles.
+      '.tb-root .tb-tabs.tb-editmode { background: rgba(51,112,255,.03); border-bottom-color: rgba(51,112,255,.22); }',
+      '.tb-root .tb-tabs.tb-editmode .tb-tab { border: 1px dashed transparent !important; border-bottom-width: 2px !important; border-bottom-style: solid !important; border-radius: 8px !important; margin: 4px 0 !important; padding: 6px 8px !important; background: transparent !important; }',
+      '.tb-root .tb-tabs.tb-editmode .tb-tab:hover { border-color: var(--dsw-alias-brand-primary, #3370ff) !important; background: rgba(51,112,255,.08) !important; }',
+      '.tb-root .tb-tabs.tb-editmode .tb-tab.tb-tab-on { border-color: var(--dsw-alias-brand-primary, #3370ff) !important; }',
+      '.tb-root .tb-tabs.tb-editmode .tb-tab .tb-tabgrip { opacity: 1 !important; }',
+      '.tb-tabgrip { display: inline-flex; align-items: center; cursor: grab; color: var(--dsw-alias-label-tertiary); opacity: .55; flex: none; }',
+      '.tb-tabgrip:hover { color: var(--dsw-alias-brand-primary, #3370ff); opacity: 1; }',
+      '.tb-tab.tb-tabdragging { opacity: .35; }',
+      '.tb-tab.tb-dropbefore { box-shadow: inset 3px 0 0 var(--dsw-alias-brand-primary, #3370ff); }',
+      '.tb-tab.tb-dropafter { box-shadow: inset -3px 0 0 var(--dsw-alias-brand-primary, #3370ff); }',
+      '.tb-tab .tb-tico { font-size: 12px; line-height: 1; opacity: .85; }',
+      '.tb-tab .tb-tname { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }',
+      '.tb-tabedit { border: 1px solid var(--dsw-alias-brand-primary, #3370ff); border-radius: 6px; font-size: 12px; padding: 2px 6px; outline: none; width: 92px; font-family: inherit; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, #fff)); box-shadow: 0 0 0 3px rgba(51,112,255,.12); }',
+      '.tb-tab .tb-edit-hint { font-size: 9.5px; color: var(--dsw-alias-brand-primary, #3370ff); font-weight: 500; white-space: nowrap; }',
+      '.tb-tab .tb-tbtn { border: 0; background: transparent; color: var(--dsw-alias-label-tertiary); cursor: pointer; font-size: 11px; line-height: 1; padding: 2px; border-radius: 5px; opacity: 0; transition: .15s; display: inline-flex; align-items: center; justify-content: center; }',
+      '.tb-tab:hover .tb-tbtn, .tb-tab.tb-tab-on .tb-tbtn { opacity: 1; }',
+      '.tb-tab .tb-tbtn:hover { background: rgba(51,112,255,.16); color: var(--dsw-alias-brand-primary, #3370ff); }',
+    ].join('\n')
+
     function BoardIcon() {
       return h('svg', { viewBox: '0 0 24 24', width: '18', height: '18', fill: 'none', stroke: 'currentColor', strokeWidth: '1.8', 'aria-hidden': true },
         h('rect', { x: '3', y: '4', width: '5', height: '16', rx: '1' }),
@@ -896,6 +997,123 @@ window.__ModuleLoader__.load({
       const searchRef = useRef(null)
       const activeTab = useStoreValue(activeTabStore)
       function setActiveTab(tab) { activeTabStore.set(tab) }
+      const tabs = useStoreValue(tabStore)
+      function tabsOf() {
+        // Dynamic tabs are editable: order + labels come from tabStore.
+        var arr = tabs
+        if (Array.isArray(arr) && arr.length) return arr
+        var out = []
+        for (var i = 0; i < TAB_KEYS.length; i += 1) out.push({ key: TAB_KEYS[i], label: '' })
+        return out
+      }
+      function labelOf(key) {
+        var list = tabsOf()
+        for (var i = 0; i < list.length; i += 1) {
+          if (list[i] && list[i].key === key) {
+            var l = list[i].label
+            return l && l.trim() ? l : t(key)
+          }
+        }
+        return t(key)
+      }
+      // v8 dual position: board can live in the main panel or the right
+      // sidebar. The component receives `mode` from the registration that
+      // mounted it; the face passes it through `face.position()`. A header
+      // toggle switches between the two.
+      const mode = props.mode || 'side'
+      const inMain = usePanelInfo
+        ? usePanelInfo(function (info) { return info.activePanelId === PANEL_ID })
+        : mode === 'main'
+      const [editMode, setEditMode] = useState(false)
+      const [editingTab, setEditingTab] = useState(null)
+      const [editDraft, setEditDraft] = useState('')
+      const [tabDragKey, setTabDragKey] = useState(null)
+      const [tabDrop, setTabDrop] = useState(null)
+      const editInputRef = useRef(null)
+      const tabDragKeyRef = useRef(null)
+      const tabDropRef = useRef(null)
+      const skipCommitRef = useRef(false)
+      tabDragKeyRef.current = tabDragKey
+      tabDropRef.current = tabDrop
+      const setPosition = props.setPosition
+      function toggleEditMode() {
+        setEditMode(function (v) { return !v })
+        setEditingTab(null)
+        setTabDragKey(null)
+        setTabDrop(null)
+      }
+      function startRenameTab(key) {
+        var cur = (tabsOf().find(function (x) { return x && x.key === key }))
+        setEditDraft(cur && cur.label ? cur.label : t(key))
+        setEditingTab(key)
+      }
+      function commitRenameTab(key) {
+        var v = (editDraft || '').trim()
+        var next = tabsOf().map(function (x) {
+          return x && x.key === key ? { key: x.key, label: v && v !== t(key) ? v : '' } : x
+        })
+        if (next.length) tabStore.set(next)
+        skipCommitRef.current = true
+        setEditingTab(null)
+      }
+      function moveTabTo(fromKey, toKey, pos) {
+        if (fromKey === toKey) return
+        var list = tabsOf().slice()
+        var from = -1
+        for (var i = 0; i < list.length; i += 1) if (list[i].key === fromKey) { from = i; break }
+        if (from < 0) return
+        var item = list.splice(from, 1)[0]
+        var idx = -1
+        for (var j = 0; j < list.length; j += 1) if (list[j].key === toKey) { idx = j; break }
+        if (idx < 0) return
+        if (pos === 'after') idx += 1
+        list.splice(idx, 0, item)
+        tabStore.set(list)
+      }
+      function onTabDragStart(e, key) {
+        if (!editMode) return
+        setEditingTab(null)
+        setTabDragKey(key)
+        try {
+          if (e && e.dataTransfer) {
+            e.dataTransfer.effectAllowed = 'move'
+            e.dataTransfer.setData('text/plain', 'tb-tab:' + key)
+          }
+        } catch (_) {}
+      }
+      function onTabDragOver(e, key) {
+        var dk = tabDragKeyRef.current
+        if (!dk || dk === key) return
+        if (e && e.preventDefault) e.preventDefault()
+        try { if (e && e.dataTransfer) e.dataTransfer.dropEffect = 'move' } catch (_) {}
+        var pos = 'before'
+        var r = e && e.currentTarget && e.currentTarget.getBoundingClientRect ? e.currentTarget.getBoundingClientRect() : null
+        if (r) pos = e.clientX - r.left < r.width / 2 ? 'before' : 'after'
+        var prev = tabDropRef.current
+        if (!prev || prev.key !== key || prev.pos !== pos) setTabDrop({ key: key, pos: pos })
+      }
+      function onTabDrop(e) {
+        if (e && e.preventDefault) e.preventDefault()
+        var dk = tabDragKeyRef.current
+        var dp = tabDropRef.current
+        var key = dp && dp.key ? dp.key : null
+        if (dk && key) moveTabTo(dk, key, dp && dp.pos ? dp.pos : 'before')
+        setTabDragKey(null)
+        setTabDrop(null)
+      }
+      function onTabDragEnd() {
+        setTabDragKey(null)
+        setTabDrop(null)
+      }
+      useEffect(function () {
+        if (!editingTab || !editInputRef.current) return
+        try { editInputRef.current.focus(); editInputRef.current.select() } catch (_) {}
+      }, [editingTab])
+      // When the board is shown in the main panel, both entry icons should
+      // reflect the open state.
+      useEffect(function () {
+        if (inMain) boardOpen.set(true)
+      }, [inMain])
       const [selected, setSelected] = useState(new Set())
       const [allStatusFilter, setAllStatusFilter] = useState('')
       const [allSort, setAllSort] = useState('time')
@@ -949,7 +1167,6 @@ window.__ModuleLoader__.load({
       const [filterOpen, setFilterOpen] = useState(false)
       const [moreOpen, setMoreOpen] = useState(false)
       const [topMoreOpen, setTopMoreOpen] = useState(false)
-      const autoOn = useStoreValue(autoOpen)
       useEffect(function () {
         var el = rootRef.current
         if (!el || typeof ResizeObserver === 'undefined') return undefined
@@ -2051,29 +2268,13 @@ window.__ModuleLoader__.load({
         style: S.root,
         className: 'tb-root tb-density-' + density + (refreshing ? ' tb-refreshing' : ''),
       },
-        h('style', {}, V4_CSS + '\n' + RESPONSIVE_CSS),
+        h('style', {}, V4_CSS + '\n' + RESPONSIVE_CSS + '\n' + V78_CSS),
         h('div', { style: S.progressWrap, className: 'tb-progress' }, h('i', { style: S.progressBar })),
         h('div', { style: S.progressGlow, className: 'tb-progress-glow' }),
         h('div', { style: S.body, className: 'tb-body' },
         h('div', { style: S.topbar },
           h('div', { style: S.titleBox },
             h('span', { style: S.title }, t('title')),
-            h('button', {
-              type: 'button',
-              title: t('autoOpenHint'),
-              onClick: function () { var v = !autoOn; writeAutoOpen(v); autoOpen.set(v) },
-              style: Object.assign({}, S.btn, {
-                display: 'inline-flex', alignItems: 'center', gap: '5px',
-                alignSelf: 'flex-start', marginTop: '2px', padding: '1px 6px',
-                fontSize: '11px', borderRadius: '10px',
-                border: '1px solid ' + (autoOn ? 'var(--dsw-alias-brand-primary, #3370ff)' : 'var(--dsw-alias-border-l1)'),
-                color: autoOn ? 'var(--dsw-alias-brand-primary, #3370ff)' : 'var(--dsw-alias-label-tertiary)',
-                background: autoOn ? 'rgba(51,112,255,0.10)' : 'transparent',
-              }),
-            },
-              h('span', { style: { fontSize: '10px' } }, autoOn ? '◉' : '○'),
-              t('autoOpen'),
-            ),
           ),
           h('div', { style: S.actions, className: 'tb-topactions' },
             h('button', {
@@ -2083,6 +2284,18 @@ window.__ModuleLoader__.load({
               h(RefreshIcon, { style: Object.assign({}, S.refreshIco, { transform: refreshing ? 'rotate(360deg)' : 'none' }) }),
               t('refresh'),
             ),
+            h('button', {
+              type: 'button', className: 'tb-topaction',
+              title: t('movePosition'),
+              onClick: function () { if (typeof setPosition === 'function') setPosition(inMain ? 'side' : 'main') },
+              style: S.btn,
+            }, '⇥ ' + t(inMain ? 'moveToSide' : 'moveToMain')),
+            h('button', {
+              type: 'button', className: 'tb-topaction',
+              title: editMode ? t('panelEditHint') : t('panelEdit'),
+              onClick: toggleEditMode,
+              style: editMode ? S.btnPrimary : S.btn,
+            }, (editMode ? '✓ ' : '') + t('panelEdit')),
             h('button', {
               type: 'button', className: 'tb-topaction', style: S.btnPrimary,
               onClick: function () { if (startSession) startSession() },
@@ -2100,11 +2313,43 @@ window.__ModuleLoader__.load({
                 }, t('refresh')),
                 h('button', {
                   type: 'button', style: Object.assign({}, S.btn, { padding: '4px 8px', fontSize: '11px', textAlign: 'left' }),
+                  onClick: function () { setTopMoreOpen(false); if (typeof setPosition === 'function') setPosition(inMain ? 'side' : 'main') },
+                }, '⇥ ' + t(inMain ? 'moveToSide' : 'moveToMain')),
+                h('button', {
+                  type: 'button', style: Object.assign({}, S.btn, { padding: '4px 8px', fontSize: '11px', textAlign: 'left' }),
+                  onClick: function () { setTopMoreOpen(false); toggleEditMode() },
+                }, t('panelEdit')),
+                h('button', {
+                  type: 'button', style: Object.assign({}, S.btn, { padding: '4px 8px', fontSize: '11px', textAlign: 'left' }),
                   onClick: function () { setTopMoreOpen(false); if (startSession) startSession() },
                 }, t('newSession')),
               ),
             ),
           ),
+        ),
+        editMode ? h('div', { style: { display: 'flex', alignItems: 'center', gap: '7px', padding: '7px 20px', fontSize: '11px', color: 'var(--dsw-alias-brand-primary, #3370ff)', background: 'rgba(51,112,255,.08)', borderBottom: '1px solid rgba(51,112,255,.22)', flexShrink: 0 }, className: 'tb-editbar' },
+          h('span', { style: { width: '7px', height: '7px', borderRadius: '50%', background: 'var(--dsw-alias-brand-primary, #3370ff)', flexShrink: 0 }, className: 'tb-pulse' }),
+          h('b', {}, t('panelEditHint')),
+          h('span', {}, ' · ' + t('panelEditHelp')),
+        ) : null,
+        h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '10px', padding: '0 20px 14px', flexShrink: 0 }, className: 'tb-stats' },
+          tabsOf().filter(function (x) { return x && x.key !== 'all' }).map(function (x) {
+            var key = x.key
+            var cnt = key === 'all' ? allIds.length : (columns[key] || []).length
+            var dotColor = key === 'progress' ? '#4f63d8' : key === 'reply' ? '#f2853c' : key === 'unread' ? '#e3b414' : key === 'fav' ? '#e9a416' : 'var(--dsw-alias-label-tertiary)'
+            return h('button', {
+              key: key, type: 'button',
+              className: 'tb-stat' + (activeTab === key ? ' tb-on' : ''),
+              style: { border: '1px solid var(--dsw-alias-border-l1)', borderRadius: '12px', background: 'transparent', color: 'var(--dsw-alias-label-primary)', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: '14px 16px', display: 'inline-flex', alignItems: 'center', gap: '10px' },
+              onClick: function () { setActiveTab(key); setSelected(new Set()) },
+            },
+              h('span', { className: 'tb-n', style: { fontSize: '26px', fontWeight: 700, lineHeight: 1.05 } }, String(cnt)),
+              h('span', { className: 'tb-l', style: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--dsw-alias-label-tertiary)', minWidth: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                h('span', { className: 'tb-dot', style: { width: '8px', height: '8px', borderRadius: '50%', background: dotColor, flexShrink: 0, display: 'inline-block' } }),
+                labelOf(key),
+              ),
+            )
+          }),
         ),
         h('div', { style: Object.assign({}, S.filterbar, { flexWrap: 'wrap' }), className: 'tb-filterbar' },
           h(Dropdown, {
@@ -2176,18 +2421,70 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
-        h('div', { ref: tabsRef, style: S.tabs },
-          TABS.map(function (tab) {
+        h('div', { ref: tabsRef, style: S.tabs, className: 'tb-tabs' + (editMode ? ' tb-editmode' : '') },
+          tabsOf().map(function (item) {
+            var tab = item.key
             var count = tab === 'all' ? allIds.length : (columns[tab] || []).length
             var isActive = activeTab === tab
+            var isEditing = editMode && editingTab === tab
+            var isDragging = editMode && tabDragKey === tab
+            var dropPos = editMode && tabDrop && tabDrop.key === tab ? tabDrop.pos : null
+            var tabCls = 'tb-tab' + (isActive ? ' tb-tab-on' : '') + (isDragging ? ' tb-tabdragging' : '') +
+              (dropPos === 'before' ? ' tb-dropbefore' : '') + (dropPos === 'after' ? ' tb-dropafter' : '')
+            var tabStyle = isActive ? Object.assign({}, S.tab, S.tabActive) : S.tab
+            if (isEditing) {
+              return h('span', {
+                key: tab, style: Object.assign({}, tabStyle, { cursor: 'default' }), className: tabCls,
+              },
+                h('input', {
+                  ref: editInputRef, type: 'text', className: 'tb-tabedit',
+                  value: editDraft,
+                  onChange: function (e) { setEditDraft(e.target.value) },
+                  onKeyDown: function (e) {
+                    if (e.key === 'Enter') { e.preventDefault(); commitRenameTab(tab) }
+                    else if (e.key === 'Escape') { skipCommitRef.current = true; setEditingTab(null) }
+                  },
+                  onBlur: function () {
+                    if (skipCommitRef.current) { skipCommitRef.current = false; return }
+                    commitRenameTab(tab)
+                  },
+                  onClick: function (e) { e.stopPropagation() },
+                }),
+                h('span', { className: 'tb-edit-hint' }, t('enterSave')),
+              )
+            }
             return h('button', {
-              key: tab,
-              type: 'button',
-              style: isActive ? Object.assign({}, S.tab, S.tabActive) : S.tab,
-              onClick: function () { setActiveTab(tab); setSelected(new Set()) },
+              key: tab, type: 'button', style: tabStyle, className: tabCls,
+              draggable: editMode ? true : undefined,
+              onDragStart: function (e) { onTabDragStart(e, tab) },
+              onDragOver: function (e) { onTabDragOver(e, tab) },
+              onDrop: onTabDrop,
+              onDragEnd: onTabDragEnd,
+              onClick: function (e) {
+                if (editMode && e && e.target && e.target.closest && e.target.closest('.tb-tbtn, .tb-tabgrip, .tb-tabedit')) return
+                if (editingTab) { setEditingTab(null); return }
+                setActiveTab(tab); setSelected(new Set())
+              },
             },
-              h('span', {}, t(tab)),
+              editMode ? h('span', { className: 'tb-tabgrip', title: t('tabDrag') }, '⋮⋮') : null,
+              h('span', { className: 'tb-tico' }, tabIcon(tab)),
+              h('span', {
+                className: 'tb-tname',
+                title: editMode ? t('tabHoverTitle') : undefined,
+                onDoubleClick: function (e) {
+                  if (!editMode) return
+                  e.stopPropagation()
+                  startRenameTab(tab)
+                },
+              }, labelOf(tab)),
               h('span', { className: 'tb-tabnum', style: isActive ? Object.assign({}, S.tabCount, S.tabCountActive) : S.tabCount }, String(count)),
+              editMode ? h('span', {
+                className: 'tb-tbtn', title: t('editTab'), role: 'button', tabIndex: 0,
+                onClick: function (e) { e.stopPropagation(); startRenameTab(tab) },
+                onKeyDown: function (e) {
+                  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); startRenameTab(tab) }
+                },
+              }, '✎') : null,
             )
           }),
         ),
@@ -2550,6 +2847,13 @@ window.__ModuleLoader__.load({
             // conversation. If a global main panel is active, go back to the
             // conversation first so the sidebar has a mounted session.
             openBoard: function (targetSession) {
+              if (posStore.get() === 'main') {
+                var layoutMain = getService('layout')
+                if (layoutMain && typeof layoutMain.selectPanel === 'function') {
+                  try { layoutMain.selectPanel(PANEL_ID) } catch (_) {}
+                }
+                return
+              }
               var sidebarRight = getService('sidebarRight')
               if (!sidebarRight || typeof sidebarRight.openTab !== 'function') return
               var layout = getService('layout')
@@ -2622,9 +2926,56 @@ window.__ModuleLoader__.load({
               }
               attempt()
             },
-            // Both entry icons call this: when the board is the active, expanded
-            // right-Sidebar tab, clicking again collapses it; otherwise open it.
+            // Open the board in the right sidebar. If the board is currently
+            // the active main panel, return the main area to the conversation
+            // first so a session surface (and its right-sidebar store) mounts.
+            openSideBoard: function () {
+              posStore.set('side')
+              var layout = getService('layout')
+              if (layout && typeof layout.selectPanel === 'function') {
+                try { layout.selectPanel(null) } catch (_) {}
+              }
+              face.openBoard()
+            },
+            // Switch the board between the main panel and the right sidebar.
+            setPosition: function (target) {
+              if (target !== 'main' && target !== 'side') return
+              var layout = getService('layout')
+              posStore.set(target)
+              if (target === 'main') {
+                boardOpen.set(false)
+                if (layout && typeof layout.selectPanel === 'function') {
+                  try { layout.selectPanel(PANEL_ID) } catch (_) {}
+                }
+                return
+              }
+              // 'side': return to the conversation first so a session surface
+              // (and its right-sidebar store) is mounted, then open the tab.
+              if (layout && typeof layout.selectPanel === 'function') {
+                try { layout.selectPanel(null) } catch (_) {}
+              }
+              setTimeout(function () { face.openBoard() }, 0)
+            },
+            // Ctrl/Cmd+Shift+D: toggle the board in the MAIN panel. This is
+            // deterministic and does NOT consult the persisted position store —
+            // otherwise using the right-sidebar shortcut (which saves 'side')
+            // would silently turn Ctrl+Shift+D into a sidebar toggle too.
             toggleBoard: function () {
+              var layout = getService('layout')
+              if (layout && typeof layout.selectPanel === 'function') {
+                var activePanelId = null
+                try {
+                  if (layout.panelInfo && typeof layout.panelInfo.getSnapshot === 'function') {
+                    activePanelId = layout.panelInfo.getSnapshot().activePanelId
+                  }
+                } catch (_) {}
+                try {
+                  layout.selectPanel(activePanelId === PANEL_ID ? null : PANEL_ID)
+                } catch (_) {}
+                return
+              }
+              // Fallback when the layout service is unavailable: toggle the
+              // right-sidebar board instead.
               var sidebarRight = getService('sidebarRight')
               if (!sidebarRight || typeof sidebarRight.openTab !== 'function') {
                 boardOpen.set(!boardOpen.get())
@@ -2687,6 +3038,36 @@ window.__ModuleLoader__.load({
             }
           }, 'dsh-taskboard: toggle shortcut')
 
+          // Ctrl/Cmd+Alt+D opens the board in the right sidebar. primary+alt
+          // is an allowed Web binding on windows/macos; web:linux is omitted
+          // (its allowlist rejects primary+alt), exactly like taskboard.toggle.
+          ctx.effect(function () {
+            if (!ctx.shortcuts || typeof ctx.shortcuts.register !== 'function') return undefined
+            try {
+              var sideBinding = { code: 'KeyD', modifiers: ['primary', 'alt'] }
+              return ctx.shortcuts.register({
+                id: 'taskboard.openSide',
+                label: function () { return t('shortcutOpenSide') },
+                aliases: ['taskboard side', 'session board right sidebar'],
+                defaults: {
+                  'desktop:macos': sideBinding,
+                  'desktop:windows': sideBinding,
+                  'desktop:linux': sideBinding,
+                  'web:macos': sideBinding,
+                  'web:windows': sideBinding,
+                },
+                regions: ['page', 'editable', 'terminal'],
+                modals: [],
+                resolve: function () {
+                  return { status: 'handled', run: function () { face.openSideBoard() } }
+                },
+              })
+            } catch (e) {
+              console.warn('[taskboard] side shortcut registration skipped:', e && e.message ? e.message : e)
+              return undefined
+            }
+          }, 'dsh-taskboard: open-side shortcut')
+
           // Left-sidebar entry, grouped with the other panel entries (team /
           // automation tasks / session sync). `sidebar.panellist` entries are
           // ordered by `order`; order 7 sits right below session sync (order 6).
@@ -2706,21 +3087,20 @@ window.__ModuleLoader__.load({
             console.error('[taskboard] sidebar.panellist registration failed', e)
           }
 
-          // Clicking a sidebar.panellist row makes the shell select the matching
-          // main panel. We register a lightweight main panel that immediately
-          // opens the board as a right-Sidebar tab and hands the main area back
-          // to the conversation, so the main area keeps showing the session.
+          // Clicking the sidebar.panellist row makes the shell select the
+          // matching main panel: v8 renders the full board there.
           try {
             ctx.slots.inject('main', function () {
               var d = ctx.slots.register({
                 name: 'main',
                 key: PANEL_ID,
                 locale: NS,
-              }, function () { return h(BoardLauncher, { onLaunch: face.openBoard }) })
+                inject: function () { return Object.assign({}, face, { mode: 'main' }) },
+              }, BoardPage)
               return typeof d === 'function' ? d : function () {}
             })
           } catch (e) {
-            console.error('[taskboard] main panel bridge registration failed', e)
+            console.error('[taskboard] main panel registration failed', e)
           }
 
           // Right-Sidebar tab: two-stage registration. These are best-effort
@@ -2743,7 +3123,7 @@ window.__ModuleLoader__.load({
                 name: 'sidebar.right.pane.tab',
                 key: TAB_ID,
                 locale: NS,
-                inject: function () { return face },
+                inject: function () { return Object.assign({}, face, { mode: 'side' }) },
               }, BoardPage)
               return typeof d === 'function' ? d : function () {}
             })
@@ -2761,9 +3141,9 @@ window.__ModuleLoader__.load({
             return inv.subscribe(function () {
               // During a session switch the tab inventory is briefly empty
               // before the new session's store is adopted. Clearing boardOpen
-              // then makes both entry icons look collapsed even though always-on
-              // is about to re-open the board. Only clear once a session is
-              // actually on screen and genuinely has no board tab.
+              // then makes both entry icons look collapsed for a moment.
+              // Only clear once a session is actually on screen and genuinely
+              // has no board tab.
               var sessionId
               try {
                 sessionId = sr.mounted && typeof sr.mounted.getSnapshot === 'function'
@@ -2772,36 +3152,20 @@ window.__ModuleLoader__.load({
               if (sessionId === undefined) return
               var list = typeof inv.getSnapshot === 'function' ? inv.getSnapshot() : []
               var present = Array.isArray(list) && list.some(function (tab) { return tab && tab.kind === TAB_KIND })
-              if (!present) boardOpen.set(false)
+              if (!present) {
+                // In main-panel mode the board lives outside the sidebar;
+                // clearing boardOpen there would make the entry look collapsed.
+                var layoutNow = getService('layout')
+                var activeNow = null
+                try {
+                  if (layoutNow && layoutNow.panelInfo && typeof layoutNow.panelInfo.getSnapshot === 'function') {
+                    activeNow = layoutNow.panelInfo.getSnapshot().activePanelId
+                  }
+                } catch (_) {}
+                if (activeNow !== PANEL_ID) boardOpen.set(false)
+              }
             })
           }, 'dsh-taskboard: open-state sync')
-
-          // Always-on board: whenever a session surface mounts in the right
-          // sidebar, open the board tab for it (unless the user turned it off).
-          // New-session creation has a brief window where `mounted` is
-          // undefined and openTab throws — openBoard() already retries in that
-          // case, so we simply call it here. We only react to transitions into
-          // a mounted session and guard against re-opening an already-open tab.
-          ctx.effect(function () {
-            var sr = getService('sidebarRight')
-            if (!sr || !sr.mounted || typeof sr.mounted.subscribe !== 'function') return undefined
-            var lastSession = null
-            try { lastSession = sr.mounted.getSnapshot() } catch (_) {}
-            return sr.mounted.subscribe(function (sessionId) {
-              if (!autoOpen.get()) return
-              if (!sessionId || sessionId === lastSession) return
-              lastSession = sessionId
-              // Always re-assert the board on every fresh session mount. The
-              // host keeps each session's sidebar expanded/collapsed state
-              // independently, so a session we visited before can come back
-              // with the board tab still present but its column COLLAPSED.
-              // Skipping when tabsIn() finds the tab (the old behaviour) left
-              // exactly that case unexpanded. openTab() is idempotent and
-              // re-expands the column, so it is safe to call unconditionally;
-              // the user can turn this off with the always-on toggle.
-              setTimeout(function () { face.openBoard(sessionId) }, 0)
-            })
-          }, 'dsh-taskboard: always-on board')
 
           ctx.effect(function () {
             if (!ctx.remote || typeof ctx.remote.$mount !== 'function') return
